@@ -197,6 +197,21 @@ defmodule ShopifexWeb.AuthControllerTest do
       "https://#{shop_url}/admin/apps/#{Application.fetch_env!(:shopifex, :api_key)}"
     end
 
+    # Shopify drops the connection on the first request and answers every later one
+    defp stub_exchange_dropped_once(response) do
+      requests = :counters.new(1, [])
+
+      Req.Test.stub(Shopifex.ReqStub, fn req_conn ->
+        :counters.add(requests, 1, 1)
+
+        if :counters.get(requests, 1) == 1 do
+          Req.Test.transport_error(req_conn, :closed)
+        else
+          Req.Test.json(req_conn, response)
+        end
+      end)
+    end
+
     test "install exchanges the code and creates the shop", %{conn: conn} do
       shop_url = "legacy-install.myshopify.com"
       parent = self()
@@ -287,8 +302,13 @@ defmodule ShopifexWeb.AuthControllerTest do
                "install code exchange failed for legacy-bad.myshopify.com: 400 - %{\"error\" => \"invalid_request\"}"
     end
 
-    test "install logs a transport error before raising", %{conn: conn} do
-      Req.Test.stub(Shopifex.ReqStub, &Req.Test.transport_error(&1, :closed))
+    test "install logs a transport error before raising, after retrying twice", %{conn: conn} do
+      parent = self()
+
+      Req.Test.stub(Shopifex.ReqStub, fn req_conn ->
+        send(parent, :code_exchange_attempted)
+        Req.Test.transport_error(req_conn, :closed)
+      end)
 
       path =
         signed_auth_path("install", %{"code" => "abc", "shop" => "legacy-closed.myshopify.com"})
@@ -300,6 +320,59 @@ defmodule ShopifexWeb.AuthControllerTest do
 
       assert log =~ "install code exchange request failed for legacy-closed.myshopify.com"
       assert log =~ "Req.TransportError"
+
+      for _attempt <- 1..3, do: assert_received(:code_exchange_attempted)
+      refute_received :code_exchange_attempted
+    end
+
+    test "install retries the code exchange when the connection is dropped", %{conn: conn} do
+      shop_url = "legacy-dropped.myshopify.com"
+      stub_exchange_dropped_once(%{"access_token" => "legacy_token", "scope" => "read_orders"})
+
+      conn =
+        ExUnit.CaptureLog.with_log(fn ->
+          get(conn, signed_auth_path("install", %{"code" => "abc123", "shop" => shop_url}))
+        end)
+        |> elem(0)
+
+      assert redirected_to(conn) == admin_apps_url(shop_url)
+      assert Shopifex.Shops.get_shop_by_url(shop_url).access_token == "legacy_token"
+    end
+
+    test "install does not retry a timed out code exchange", %{conn: conn} do
+      parent = self()
+
+      Req.Test.stub(Shopifex.ReqStub, fn req_conn ->
+        send(parent, :code_exchange_attempted)
+        Req.Test.transport_error(req_conn, :timeout)
+      end)
+
+      path =
+        signed_auth_path("install", %{"code" => "abc", "shop" => "legacy-timeout.myshopify.com"})
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert_raise Shopifex.InstallError, fn -> get(conn, path) end
+      end)
+
+      assert_received :code_exchange_attempted
+      refute_received :code_exchange_attempted
+    end
+
+    test "update retries the code exchange when the connection is dropped", %{conn: conn} do
+      shop_url = "legacy-update-dropped.myshopify.com"
+
+      Shopifex.Shops.create_shop(%{url: shop_url, scope: "read_orders", access_token: "stale"})
+
+      stub_exchange_dropped_once(%{"access_token" => "rotated_token", "scope" => "read_orders"})
+
+      conn =
+        ExUnit.CaptureLog.with_log(fn ->
+          get(conn, signed_auth_path("update", %{"code" => "def456", "shop" => shop_url}))
+        end)
+        |> elem(0)
+
+      assert redirected_to(conn) == admin_apps_url(shop_url)
+      assert Shopifex.Shops.get_shop_by_url(shop_url).access_token == "rotated_token"
     end
 
     test "update logs Shopify's response before raising Shopifex.UpdateError", %{conn: conn} do

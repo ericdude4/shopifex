@@ -306,7 +306,9 @@ defmodule Shopifex.Plug.ManagedInstall do
     req_opts =
       [
         body: body,
-        headers: [{"content-type", "application/x-www-form-urlencoded"}]
+        headers: [{"content-type", "application/x-www-form-urlencoded"}],
+        retry: &Shopifex.Auth.retry_dropped_connection/2,
+        max_retries: 2
       ] ++ Application.get_env(:shopifex, :req_options, [])
 
     case Req.post("https://#{shop_url}/admin/oauth/access_token", req_opts) do

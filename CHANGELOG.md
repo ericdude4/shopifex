@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The authorization-code exchange in `ShopifexWeb.AuthController`'s `install/2`
+  and `update/2`, and the id_token exchange in `Shopifex.Plug.ManagedInstall`,
+  are retried up to twice when the connection to Shopify is closed or refused.
+  One dropped connection previously failed the install with a 500 (or, in
+  `ManagedInstall`, left the shop without a session).
+
 ### Changed
 
 - `ShopifexWeb.AuthController`'s `install/2` and `update/2` log why the

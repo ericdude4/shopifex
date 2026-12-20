@@ -618,6 +618,36 @@ defmodule Shopifex.Plug.ManagedInstallTest do
     assert Repo.aggregate("shopifex_token_refresh_leases", :count) == 1
   end
 
+  test "new shop: the token exchange is retried when the connection is dropped" do
+    requests = :counters.new(1, [])
+
+    Req.Test.stub(Shopifex.ReqStub, fn conn ->
+      :counters.add(requests, 1, 1)
+
+      cond do
+        :counters.get(requests, 1) == 1 ->
+          Req.Test.transport_error(conn, :closed)
+
+        String.ends_with?(conn.request_path, "/admin/oauth/access_token") ->
+          Req.Test.json(conn, token_exchange_response())
+
+        true ->
+          Req.Test.json(conn, %{"data" => %{"webhookSubscriptions" => %{"edges" => []}}})
+      end
+    end)
+
+    {conn, _log} =
+      with_log(fn ->
+        ManagedInstall.call(
+          conn_with(%{"id_token" => token(), "shop" => @shop, "host" => "h"}),
+          []
+        )
+      end)
+
+    assert Shops.get_shop_by_url(@shop).access_token == "offline_access_token"
+    assert Shopifex.Plug.current_shop(conn).url == @shop
+  end
+
   test "a failed exchange releases the lease and falls back to the stored shop" do
     stale_shop!()
     parent = self()

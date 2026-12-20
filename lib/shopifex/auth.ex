@@ -483,6 +483,23 @@ defmodule Shopifex.Auth do
   defp refresh_retry(_request, _response_or_exception), do: false
 
   @doc false
+  # `retry:` for the authorization-code exchange (`ShopifexWeb.AuthController`)
+  # and the id_token exchange (`Shopifex.Plug.ManagedInstall`). Req's default
+  # never retries a POST, so one dropped connection failed the install.
+  #
+  # Only a connection which was closed or refused is retried. A second attempt
+  # can't do harm: if Shopify did redeem the code before the connection
+  # dropped, it rejects the repeat and the caller fails as it would have. An
+  # HTTP response is never retried, and neither is a timeout, which would keep
+  # the merchant's browser waiting through several receive timeouts.
+  @spec retry_dropped_connection(Req.Request.t(), Req.Response.t() | Exception.t()) :: boolean()
+  def retry_dropped_connection(_request, %Req.TransportError{reason: reason})
+      when reason in [:closed, :econnrefused],
+      do: true
+
+  def retry_dropped_connection(_request, _response_or_exception), do: false
+
+  @doc false
   @spec refresh_retry_delay_ms(Req.Response.t()) :: non_neg_integer() | nil
   def refresh_retry_delay_ms(response) do
     case Req.Response.get_header(response, "retry-after") do
