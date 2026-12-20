@@ -88,6 +88,31 @@ defmodule ShopifexWeb.AuthController do
 
   @optional_callbacks after_install: 3, after_update: 3, insert_shop: 1, auth: 2
 
+  require Logger
+
+  # Shopify answers a rejected grant with a full HTML error page; its start
+  # (the `<title>` carries the OAuth error) is enough to tell the cause.
+  @code_exchange_body_limit 500
+
+  @doc false
+  # Logs why the authorization-code exchange behind `install/2` / `update/2`
+  # failed, before they raise. Only called for a non-200 response or a
+  # transport error, neither of which carries a token.
+  @spec log_code_exchange_failure(String.t(), String.t(), term()) :: :ok
+  def log_code_exchange_failure(flow, shop_url, {:ok, %{status: status, body: body}}) do
+    body = body |> inspect() |> String.slice(0, @code_exchange_body_limit)
+
+    Logger.error(
+      "[ShopifexWeb.AuthController] #{flow} code exchange failed for #{shop_url}: #{status} - #{body}"
+    )
+  end
+
+  def log_code_exchange_failure(flow, shop_url, {:error, error}) do
+    Logger.error(
+      "[ShopifexWeb.AuthController] #{flow} code exchange request failed for #{shop_url}: #{inspect(error)}"
+    )
+  end
+
   defmacro __using__(_opts) do
     quote do
       @behaviour ShopifexWeb.AuthController
@@ -209,7 +234,8 @@ defmodule ShopifexWeb.AuthController do
 
             after_install(conn, shop, state)
 
-          _error ->
+          error ->
+            ShopifexWeb.AuthController.log_code_exchange_failure("install", shop_url, error)
             raise(Shopifex.InstallError, message: "Installation failed for shop #{shop_url}")
         end
       end
@@ -250,7 +276,8 @@ defmodule ShopifexWeb.AuthController do
 
             after_update(conn, shop, state)
 
-          _error ->
+          error ->
+            ShopifexWeb.AuthController.log_code_exchange_failure("update", shop_url, error)
             raise(Shopifex.UpdateError, message: "Update failed for shop #{shop_url}")
         end
       end

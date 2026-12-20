@@ -278,7 +278,53 @@ defmodule ShopifexWeb.AuthControllerTest do
       path =
         signed_auth_path("install", %{"code" => "bad", "shop" => "legacy-bad.myshopify.com"})
 
-      assert_raise Shopifex.InstallError, fn -> get(conn, path) end
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert_raise Shopifex.InstallError, fn -> get(conn, path) end
+        end)
+
+      assert log =~
+               "install code exchange failed for legacy-bad.myshopify.com: 400 - %{\"error\" => \"invalid_request\"}"
+    end
+
+    test "install logs a transport error before raising", %{conn: conn} do
+      Req.Test.stub(Shopifex.ReqStub, &Req.Test.transport_error(&1, :closed))
+
+      path =
+        signed_auth_path("install", %{"code" => "abc", "shop" => "legacy-closed.myshopify.com"})
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert_raise Shopifex.InstallError, fn -> get(conn, path) end
+        end)
+
+      assert log =~ "install code exchange request failed for legacy-closed.myshopify.com"
+      assert log =~ "Req.TransportError"
+    end
+
+    test "update logs Shopify's response before raising Shopifex.UpdateError", %{conn: conn} do
+      shop_url = "legacy-update-bad.myshopify.com"
+      Shopifex.Shops.create_shop(%{url: shop_url, scope: "read_orders", access_token: "token"})
+
+      # Shopify's rejection is a long HTML page: only its start is logged
+      Req.Test.stub(Shopifex.ReqStub, fn req_conn ->
+        req_conn
+        |> Plug.Conn.put_status(400)
+        |> Req.Test.html(
+          "<title>Oauth error invalid_request</title>" <> String.duplicate("x", 2000)
+        )
+      end)
+
+      path = signed_auth_path("update", %{"code" => "bad", "shop" => shop_url})
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert_raise Shopifex.UpdateError, fn -> get(conn, path) end
+        end)
+
+      assert log =~ "update code exchange failed for #{shop_url}: 400 - "
+      assert log =~ "Oauth error invalid_request"
+      refute log =~ String.duplicate("x", 600)
     end
 
     test "update exchanges the code and updates the existing shop", %{conn: conn} do
