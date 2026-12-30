@@ -107,6 +107,57 @@ defmodule Shopifex.APITest do
              API.graphql(shop, "{ shop { name } }")
   end
 
+  test "retries a closed connection up to twice", %{shop: shop} do
+    requests = :counters.new(1, [])
+
+    Req.Test.stub(Shopifex.ReqStub, fn conn ->
+      :counters.add(requests, 1, 1)
+
+      if :counters.get(requests, 1) <= 2 do
+        Req.Test.transport_error(conn, :closed)
+      else
+        Req.Test.json(conn, %{"data" => %{"shop" => %{"name" => "x"}}})
+      end
+    end)
+
+    assert {:ok, %{"shop" => %{"name" => "x"}}} = API.graphql(shop, "{ shop { name } }")
+    assert :counters.get(requests, 1) == 3
+  end
+
+  test "gives up on a connection which stays closed", %{shop: shop} do
+    requests = :counters.new(1, [])
+
+    Req.Test.stub(Shopifex.ReqStub, fn conn ->
+      :counters.add(requests, 1, 1)
+      Req.Test.transport_error(conn, :closed)
+    end)
+
+    assert {:error, %Req.TransportError{reason: :closed}} =
+             API.graphql(shop, "{ shop { name } }")
+
+    assert :counters.get(requests, 1) == 3
+  end
+
+  test "retries neither a timeout nor an HTTP error response", %{shop: shop} do
+    requests = :counters.new(1, [])
+
+    Req.Test.stub(Shopifex.ReqStub, fn conn ->
+      :counters.add(requests, 1, 1)
+
+      if :counters.get(requests, 1) == 1 do
+        Req.Test.transport_error(conn, :timeout)
+      else
+        conn |> Plug.Conn.put_status(503) |> Req.Test.json(%{"error" => "unavailable"})
+      end
+    end)
+
+    assert {:error, %Req.TransportError{reason: :timeout}} =
+             API.graphql(shop, "{ shop { name } }")
+
+    assert {:error, {503, _body}} = API.graphql(shop, "{ shop { name } }")
+    assert :counters.get(requests, 1) == 2
+  end
+
   test "omits the variables key from the request body when none are given", %{shop: shop} do
     parent = self()
 

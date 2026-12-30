@@ -14,8 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are retried up to twice when the connection to Shopify is closed or refused.
   One dropped connection previously failed the install with a 500 (or, in
   `ManagedInstall`, left the shop without a session).
+- `Shopifex.API.graphql/3` retries a request up to twice when the connection to
+  Shopify is closed or refused. One dropped connection previously failed the
+  call, which a merchant saw as a plan that could not be selected. Shopify may
+  have run a mutation before the connection closed, in which case the retry
+  runs it again. Set `retry: false` in `config :shopifex, :req_options` to turn
+  the retry off.
 
 ### Changed
+
+- `select_plan/2` no longer puts the reason a charge could not be created in
+  its 422 response, unless it is a list or map of errors (Shopify's
+  `userErrors`). An HTTP error or a transport error was previously sent to the
+  browser as `inspect/1` output, e.g. `%Req.TransportError{reason: :closed}`.
+  The response now carries a generic message, and the reason is logged at
+  `:error`.
 
 - `ShopifexWeb.AuthController`'s `install/2` and `update/2` log why the
   authorization-code exchange failed (Shopify's status and the start of its

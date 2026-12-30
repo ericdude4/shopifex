@@ -492,6 +492,10 @@ defmodule Shopifex.Auth do
   # dropped, it rejects the repeat and the caller fails as it would have. An
   # HTTP response is never retried, and neither is a timeout, which would keep
   # the merchant's browser waiting through several receive timeouts.
+  #
+  # `Shopifex.API.graphql/3` uses it too. There a repeat is not rejected: if
+  # Shopify ran a mutation before the connection dropped, the retry runs it
+  # again.
   @spec retry_dropped_connection(Req.Request.t(), Req.Response.t() | Exception.t()) :: boolean()
   def retry_dropped_connection(_request, %Req.TransportError{reason: reason})
       when reason in [:closed, :econnrefused],

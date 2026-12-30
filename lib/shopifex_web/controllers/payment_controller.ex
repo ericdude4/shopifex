@@ -119,15 +119,19 @@ defmodule ShopifexWeb.PaymentController do
 
   @doc false
   # `create_charge/2` (via `Shopifex.API.graphql/3`) can fail with a GraphQL
-  # `userErrors` list/map, a `{status, body}` tuple, a `%Req.TransportError{}`,
-  # or a `{:token_refresh_failed, reason}` tuple. Only the first is
-  # JSON-encodable as-is; everything else must be normalised before
-  # `Jason.encode!/1` or the 422 response itself would crash with a 500.
+  # `userErrors` / `errors` list, a `{status, body}` tuple, a
+  # `%Req.TransportError{}`, or a `{:token_refresh_failed, reason}` tuple. Only
+  # a list or map of errors goes to the browser. Any other reason is internal
+  # (and not JSON-encodable), so the browser gets a generic message and
+  # `select_plan/2` logs the reason.
   @spec normalize_charge_errors(term()) :: list() | map()
   def normalize_charge_errors(errors) when is_list(errors), do: errors
-  def normalize_charge_errors(%_{} = reason), do: [%{"message" => inspect(reason)}]
-  def normalize_charge_errors(errors) when is_map(errors), do: errors
-  def normalize_charge_errors(reason), do: [%{"message" => inspect(reason)}]
+
+  def normalize_charge_errors(errors) when is_map(errors) and not is_struct(errors),
+    do: errors
+
+  def normalize_charge_errors(_reason),
+    do: [%{"message" => "The charge could not be created. Please try again."}]
 
   defmacro __using__(_opts) do
     quote do
@@ -159,6 +163,10 @@ defmodule ShopifexWeb.PaymentController do
             send_resp(conn, 200, Jason.encode!(charge))
 
           {:error, errors} ->
+            Logger.error(
+              "[shopifex] select_plan: unable to create a charge of plan #{plan_id} for #{Shopifex.Shops.get_url(shop)}: #{inspect(errors)}"
+            )
+
             conn
             |> put_status(422)
             |> put_resp_header("content-type", "application/json")

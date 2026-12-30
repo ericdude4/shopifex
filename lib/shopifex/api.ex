@@ -36,6 +36,13 @@ defmodule Shopifex.API do
   (it would just repeat the same failing attempt), so a 401 in that case
   returns the plain `{:error, {401, body}}`.
 
+  ## Dropped connections
+
+  A request whose connection to Shopify was closed or refused is retried up to
+  twice. An HTTP response or a timeout is never retried. Shopify may have run a
+  mutation before the connection closed, in which case the retry runs it again.
+  To turn the retry off, set `retry: false` in `config :shopifex, :req_options`.
+
   ## What lives here vs. in your app
 
   This module ships only the *transport*. App-specific queries and mutations
@@ -66,7 +73,8 @@ defmodule Shopifex.API do
   - the GraphQL `errors` list (HTTP 200 with partial failure)
   - a `{status, body}` tuple for a non-200/401 response, or a 401 that
     survived the reactive refresh retry
-  - a transport error (e.g. `%Req.TransportError{}`)
+  - a transport error (e.g. `%Req.TransportError{}`), after the retries of a
+    closed or refused connection
   - `{:token_refresh_failed, reason}` when a *terminal* token refresh
     failure stopped the request — see the moduledoc's "Error propagation"
     section
@@ -99,10 +107,16 @@ defmodule Shopifex.API do
     body = %{query: query}
     body = if variables != %{}, do: Map.put(body, :variables, variables), else: body
 
+    # Req's default never retries a POST, so one dropped connection (typically a
+    # pooled connection which Shopify closed while it sat idle) failed the call.
+    # Only a closed or refused connection is retried, never an HTTP response or
+    # a timeout: see `Shopifex.Auth.retry_dropped_connection/2`.
     req_opts =
       [
         json: body,
-        headers: [{"x-shopify-access-token", shop.access_token}]
+        headers: [{"x-shopify-access-token", shop.access_token}],
+        retry: &Auth.retry_dropped_connection/2,
+        max_retries: 2
       ] ++ Application.get_env(:shopifex, :req_options, [])
 
     url = "https://#{Shopifex.Shops.get_url(shop)}/admin/api/#{api_version()}/graphql.json"

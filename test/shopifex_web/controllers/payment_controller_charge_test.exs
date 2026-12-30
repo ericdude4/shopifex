@@ -421,8 +421,11 @@ defmodule ShopifexWeb.PaymentControllerChargeTest do
         })
 
       assert conn.status == 422
-      assert %{"errors" => [%{"message" => message}]} = Jason.decode!(conn.resp_body)
-      assert message =~ "502"
+
+      # The reason is logged, and kept out of the response
+      assert Jason.decode!(conn.resp_body) == %{
+               "errors" => [%{"message" => "The charge could not be created. Please try again."}]
+             }
     end
 
     test "router: a transport error from Shopify's GraphQL API is normalised to 422 JSON, not a 500",
@@ -451,8 +454,58 @@ defmodule ShopifexWeb.PaymentControllerChargeTest do
         })
 
       assert conn.status == 422
-      assert %{"errors" => [%{"message" => message}]} = Jason.decode!(conn.resp_body)
-      assert message =~ "econnrefused"
+
+      assert Jason.decode!(conn.resp_body) == %{
+               "errors" => [%{"message" => "The charge could not be created. Please try again."}]
+             }
+    end
+
+    test "router: a connection which Shopify closed is retried", %{shop: shop} do
+      {:ok, plan} =
+        Shops.create_plan(%{
+          name: "Dropped Connection Plan",
+          price: "10.00",
+          type: "recurring_application_charge",
+          features: ["feat"],
+          grants: ["g_dropped"],
+          test: true
+        })
+
+      requests = :counters.new(1, [])
+
+      Req.Test.stub(Shopifex.ReqStub, fn conn ->
+        :counters.add(requests, 1, 1)
+
+        if :counters.get(requests, 1) == 1 do
+          Req.Test.transport_error(conn, :closed)
+        else
+          Req.Test.json(conn, %{
+            "data" => %{
+              "appSubscriptionCreate" => %{
+                "appSubscription" => %{"id" => "gid://shopify/AppSubscription/77"},
+                "confirmationUrl" => "https://shopify.test/confirm/77",
+                "userErrors" => []
+              }
+            }
+          })
+        end
+      end)
+
+      conn =
+        build_conn()
+        |> post("/payment/select-plan?" <> signed_select_plan_query_string(shop.url), %{
+          "plan_id" => to_string(plan.id),
+          "redirect_after" => "/after-dropped"
+        })
+
+      assert conn.status == 200
+
+      assert Jason.decode!(conn.resp_body) == %{
+               "id" => "77",
+               "confirmation_url" => "https://shopify.test/confirm/77"
+             }
+
+      assert :counters.get(requests, 1) == 2
     end
   end
 end
