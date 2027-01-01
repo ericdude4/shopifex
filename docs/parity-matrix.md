@@ -37,7 +37,7 @@ Official Shopify libraries:
 
 - Shopify JS — `@shopify/shopify-app-js`: https://github.com/Shopify/shopify-app-js
 - Shopify JS — `@shopify/shopify-api`: https://github.com/Shopify/shopify-api-js
-- Shopify Ruby — `shopify_api` gem: https://github.com/Shopify/shopify_api
+- Shopify Ruby — `shopify_api` gem: https://github.com/Shopify/shopify-api-ruby
 
 Relevant `shopify.dev` documentation:
 
